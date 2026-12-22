@@ -26,6 +26,11 @@ function drawPart(ctx,img,px,py,hx,hy,scale,rotDeg,side){
 }
 const fetchText=async u=>await (await fetch(u,{cache:'force-cache'})).text();
 
+// The face, nose, cap and glasses textures are painted new for every picture, so they go once it is drawn.
+function freeTextures(scene){
+  scene.traverse(o=>{ for(const u of Object.values(o.material?.uniforms||{})) if(u.value?.isCanvasTexture) u.value.dispose(); });
+}
+
 let _gl=null; function sharedGL(){ return _gl||(_gl=makeRenderer(512)); }
 export async function createRenderer(resBuf, base='./', extra={}){
   const _u8=resBuf instanceof Uint8Array?resBuf:new Uint8Array(resBuf);
@@ -112,7 +117,10 @@ export async function createRenderer(resBuf, base='./', extra={}){
     let cam; if(opts.full){ const fc=fullCamera(P.height,P.weight); cam=makeCameraC(SIZE,fc.c,fc.yc); } else cam=makeCamera(SIZE,opts.camK,opts.camCX,opts.camCY);
     if(opts.dbgUV){ const [cat,ch]=opts.dbgUV; const s2=new THREE.Scene(); const idx=cat==='faceline'?P.faceType:(cat==='mask'?P.faceType:0); const g=await shape(cat,idx); s2.add(new THREE.Mesh(g,uvMaterial(ch))); rdr.setClearColor(0x000000,0); const sv=rdr.getClearAlpha(); rdr.render(s2,cam); return rdr.domElement; }
     rdr.render(sc,cam);
+    freeTextures(sc); mask.width=mask.height=0;
     return rdr.domElement;
   }
-  return {render,res,isWii};
+  // gives the drawing buffer back; the next render sets its own size again
+  const shrink=()=>rdr.setSize(1,1,false);
+  return {render,shrink,res,isWii};
 }

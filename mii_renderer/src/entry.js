@@ -29,6 +29,9 @@ async function rendererFor(buf){
   }
   return r;
 }
+// The big drawing buffer is only needed while pictures are being made.
+let idleTimer=0;
+function shrinkWhenIdle(r){ clearTimeout(idleTimer); idleTimer=setTimeout(r.shrink,1000); }
 export class Mii{
   constructor(data){ this._d=data; }
   static async create(bytes){ return new Mii(MiiData.fromBytes(bytes)); }
@@ -44,6 +47,7 @@ export class Mii{
   async encode(fmt){ if(fmt!==MF.RCD) throw new Error('Unsupported format: '+fmt); return this._d.bytes(); }
   async render(full,opts={}){
     const r=await rendererFor(opts.fflResBuffer);
+    clearTimeout(idleTimer);
     { const d=opts.deluxe??globalThis.NF_DELUXE??true; DXU.value=d===true?0.15:(typeof d==='number'?d:0); }
     const size=opts.size||512; let ss=opts.ss??2; while(ss>1&&size*ss>3072) ss--;
     let cv=await r.render(this._d.params(),{size:size*ss,maskRes:opts.maskRes?Math.min(2048,opts.maskRes*(ss>1?1:1)):undefined,full:!!full,colors:COLORS,...(opts.debug||{})});
@@ -52,6 +56,7 @@ export class Mii{
       let cur=cv, w=size*ss; while(w>size*2){ const t=document.createElement('canvas'); w=Math.max(size,Math.round(w/2)); t.width=t.height=w; const tx=t.getContext('2d'); tx.imageSmoothingQuality='high'; tx.drawImage(cur,0,0,w,w); cur=t; }
       x.drawImage(cur,0,0,size,size); cv=o; }
     if(typeof opts.onCanvas==='function') opts.onCanvas(cv);
+    if(ss>1) shrinkWhenIdle(r);
     return cv;
   }
 }

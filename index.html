@@ -805,7 +805,9 @@
   }
   #mii .mii-sw.active{ box-shadow:inset 0 0 0 2px #000, 0 0 0 2px var(--ring); }
   #fxbg canvas{ position:absolute; inset:0; width:100%; height:100%; }
-  #fxbg.fx-still{ background:url('xmb_wave.jpg') center / cover no-repeat; }
+  #fxbg.fx-still:not(.stars-only){ background:url('xmb_wave.jpg') center / cover no-repeat; }
+  #fxStars, #fxbg.stars-only #fxGl{ display:none; }
+  #fxbg.stars-only #fxStars{ display:block; }
   /* ---- Home title: the chrome NITRO logo followed by "Kart Wii" in the same steel look ---- */
   .home-name{ display:flex; align-items:flex-end; gap:12px; line-height:1; }
   .home-logo{ height:64px; width:auto; filter:drop-shadow(0 6px 10px rgba(0,0,0,.6)); }
@@ -859,13 +861,14 @@
 @keyframes splashBar{ 0%{ transform:translateX(-100%); } 100%{ transform:translateX(250%); } }
 @keyframes splashFail{ to{ opacity:0; visibility:hidden; pointer-events:none; } }
 @media (prefers-reduced-motion:reduce){ #splash img{ animation:none; opacity:1; transform:none; } #splash .bar::after{ animation:none; width:100%; } }
-  #settings .discord-row{ display:flex; justify-content:flex-start; padding:16px 0 4px; border:0; }
-  #settings .discord-row .btn{ display:inline-flex; align-items:center; gap:8px; white-space:nowrap; }
+  #settings .discord-row{ display:flex; justify-content:flex-end; padding:16px 0 4px; border:0; }
+  #settings .discord-row{ grid-column:1 / -1; width:100%; }
+  #settings .discord-row .btn{ margin-left:auto; display:inline-flex; align-items:center; gap:8px; white-space:nowrap; }
 </style>
 </head>
 <body>
 <div id="splash" aria-hidden="true"><img src="nitro_logo.png" alt=""><div class="bar"></div></div>
-<div id="fxbg" aria-hidden="true"><canvas id="fxGl"></canvas></div>
+<div id="fxbg" aria-hidden="true"><canvas id="fxGl"></canvas><canvas id="fxStars"></canvas></div>
 <div class="launcher-update-overlay hidden" id="launcherUpdateModal">
   <div class="launcher-update-box">
     <div class="lu-bar hidden" id="launcherUpdateBar"><i></i></div>
@@ -1133,13 +1136,18 @@
     document.getElementById(id).classList.add('active');
     document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('active', b.dataset.target===id));
     window.scrollTo({top:0, behavior:'smooth'});
-    if(id==='mii') refreshMiis();
+    window.dispatchEvent(new CustomEvent('screenchange', { detail:id }));
+    if(id==='mii'){
+      if(!miiOpened){ miiOpened = true; miiMcPaint(true); }
+      refreshMiis();
+    }
   }
   document.querySelectorAll('#tabs button').forEach(b=>{
     b.addEventListener('click', ()=>go(b.dataset.target));
   });
 
 
+let miiOpened = false;   // the part symbols are only drawn once the Mii tab has been opened
 let miiRecords = [];
 let selectedMii = -1;
 let currentMii = null;
@@ -2230,7 +2238,7 @@ function mcPaint(cat, value, cv){
 }
 let miiMcBusy = false;
 function miiMcPaint(force){
-  if (!MC) return;
+  if (!MC || !miiOpened) return;
   const todo = [];
   for (const p of miiPickers){
     if (!p.mc) continue;
@@ -2242,8 +2250,8 @@ function miiMcPaint(force){
     const tok = p.mcTok = (p.mcTok || 0) + 1;
     let ok = true, i = 0;
     while (i < p.items.length){
-      // While the Mii editor is open, paint in big steps so it fills in fast. Otherwise (at start-up,
-      // in the background) paint a few symbols per frame only, so the rest of the launcher stays smooth.
+      // While the Mii editor is open, paint in big steps so it fills in fast. Otherwise paint a few
+      // symbols per frame only, so the rest of the launcher stays smooth.
       const open = document.getElementById("mii")?.classList.contains("active");
       const t0 = performance.now();
       while (i < p.items.length && performance.now() - t0 < (open ? 10 : 3)){
@@ -4368,11 +4376,45 @@ window.addEventListener("DOMContentLoaded", () => {
 </script>
 
 <script>
+/* Background of the Mii screen: no wave, only small stars that drift and twinkle. */
+(function(){
+  var host = document.getElementById('fxbg'), cv = document.getElementById('fxStars');
+  var ctx = cv.getContext('2d'), COUNT = 90, stars = [], timer = 0;
+  for(var i = 0; i < COUNT; i++){
+    stars.push({ x:Math.random(), y:Math.random(), size:0.5 + Math.random()*0.9,
+                 drift:0.001 + Math.random()*0.002, pace:0.5 + Math.random()*0.9, phase:Math.random()*6.28 });
+  }
+  function resize(){ cv.width = window.innerWidth; cv.height = window.innerHeight; }
+  function draw(){
+    if(document.hidden) return;
+    var sec = performance.now() / 1000;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = '#fff';
+    stars.forEach(function(s){
+      var glow = Math.max(0, Math.sin(sec*s.pace + s.phase));
+      ctx.globalAlpha = 0.12 + 0.75*glow*glow;
+      ctx.beginPath();
+      ctx.arc(((s.x + sec*s.drift) % 1)*cv.width, s.y*cv.height, s.size, 0, 6.2832);
+      ctx.fill();
+    });
+  }
+  function show(on){
+    host.classList.toggle('stars-only', on);
+    clearInterval(timer);
+    if(on){ resize(); draw(); timer = setInterval(draw, 50); }
+    else cv.width = cv.height = 0;
+  }
+  window.addEventListener('screenchange', function(e){ show(e.detail === 'mii'); });
+  window.addEventListener('resize', function(){ if(host.classList.contains('stars-only')){ resize(); draw(); } });
+})();
+</script>
+
+<script>
 /* Background: the PS3-style wave, drawn live by the graphics chip (WebGL).
    The wave is a ribbon-shaped sheet made of thin lines. It bends, rises and twists over itself;
    where it turns edge-on the lines bunch up and glow, like the folds on the PS3. Glitter floats
    along it. Drawn at 3/4 size and about 30 times a second, which is plenty for a slow wave and
-   light on old laptops. Stops while the window is hidden. If WebGL isn't available, a still
+   light on old laptops. Stops while the window is hidden and on the Mii screen, which has stars only. If WebGL isn't available, a still
    picture of the wave is shown instead. */
 (function(){
   var host = document.getElementById('fxbg'), cv = document.getElementById('fxGl');
@@ -4472,7 +4514,9 @@ window.addEventListener("DOMContentLoaded", () => {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(dust), gl.STATIC_DRAW);
 
   var SCALE = 0.75, LOOP = 48;   // one full cycle every 48 s, slow like the PS3
+  var off = false;   // true on the Mii screen
   function resize(){
+    if(off){ cv.width = cv.height = 1; return; }   // gives the big picture buffer back
     var dpr = Math.min(window.devicePixelRatio || 1, 1.5) * SCALE;
     cv.width = Math.round(window.innerWidth * dpr); cv.height = Math.round(window.innerHeight * dpr);
     gl.viewport(0, 0, cv.width, cv.height);
@@ -4510,12 +4554,20 @@ window.addEventListener("DOMContentLoaded", () => {
 
   var start = performance.now(), last = 0, hidden = false;
   function loop(now){
-    if(!hidden && now - last >= 32){ last = now; draw((now - start)/1000); }
+    if(!hidden && !off && now - last >= 32){ last = now; draw((now - start)/1000); }
     requestAnimationFrame(loop);
   }
   document.addEventListener('visibilitychange', function(){ hidden = document.hidden; });
   cv.addEventListener('webglcontextlost', function(e){ e.preventDefault(); host.classList.add('fx-still'); });
-  window.addEventListener('resize', function(){ resize(); draw(started ? (performance.now() - start) / 1000 : 0); });
+  function redraw(){
+    resize();
+    if(!off) draw(started ? (performance.now() - start) / 1000 : 0);
+  }
+  window.addEventListener('resize', redraw);
+  window.addEventListener('screenchange', function(e){
+    var mii = e.detail === 'mii';
+    if(mii !== off){ off = mii; redraw(); }
+  });
   // The first frame of the wave is drawn straight away and held still while the launcher starts up
   // (the PC is busy for a moment then). Once things are calm, that same wave starts moving from
   // exactly where it is. Only one wave is ever on screen.
