@@ -41,9 +41,9 @@ def _import_webview():
     return webview
 
 DISCORD_URL = "https://discord.com/invite/wbU8vw8vJq"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 WEBVIEW2_DOWNLOAD_URL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
-BUILD_STAMP = "v1.0.1"
+BUILD_STAMP = "v1.0.2"
 
 MANIFEST_URL = "https://raw.githubusercontent.com/nitroforge/NitroLauncher/main/manifest.json"
 
@@ -2182,14 +2182,14 @@ def _show_windows_message(title, message):
 def _apply_webview2_args():
     """Chromium flags for the WebView2 window.
 
-    --disable-gpu-compositing: on some PCs GPU compositing made the window
-    stop responding after a click. WebGL (the Mii preview) still runs on the
-    GPU; only the final page compositing is done in software, which is cheap
-    for this UI. The environment variable REPLACES the arguments pywebview
-    sets in code, so pywebview's own two defaults are included."""
+    GPU compositing is left on so the moving background is put together by the
+    graphics chip, not the CPU. (Earlier builds turned it off with
+    --disable-gpu-compositing because on some PCs the window stopped responding
+    after a click; if that comes back, add the flag again.) The environment
+    variable REPLACES the arguments pywebview sets in code, so pywebview's own
+    two defaults are included."""
     os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = " ".join([
-        "--disable-features=ElasticOverscroll", "--allow-file-access-from-files",
-        "--disable-gpu-compositing"])
+        "--disable-features=ElasticOverscroll", "--allow-file-access-from-files"])
 
 
 def _start_webview_with_webview2_check():
@@ -2618,11 +2618,13 @@ def main():
         # Only the instance that owns the lock may clean up old extraction
         # folders: a second copy doing it earlier used to delete files the
         # first, running copy still needed -> that window froze.
-        threading.Thread(target=_cleanup_orphaned_extraction_folders, daemon=True).start()
-        threading.Thread(target=_cleanup_update_leftovers, daemon=True).start()
-        # Neither is needed to show the window; SHChangeNotify in
-        # particular can stall for a while when Explorer is busy.
+        # None of this is needed to show the window, so it waits until the window
+        # has settled: on slow PCs the disk and CPU work made the first seconds stutter.
+        # SHChangeNotify in particular can stall for a while when Explorer is busy.
         def _deferred_startup_chores():
+            time.sleep(8)
+            _cleanup_orphaned_extraction_folders()
+            _cleanup_update_leftovers()
             _notify_shell_icon_changed()
         threading.Thread(target=_deferred_startup_chores, daemon=True).start()
     api = Api()

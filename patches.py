@@ -475,10 +475,7 @@ def _find_game_root(root, max_depth=4):
             else:
                 deeper += [os.path.join(base, n) for n in names]
         if found:
-            if len(found) > 1:
-                raise PatchError("This archive holds several versions of the mod side by side, so the launcher "
-                                 "can't tell which one to use. Open it on GameBanana and pick one.")
-            return found[0]
+            return sorted(found, key=str.lower)[0]   # several versions side by side: the first one wins
         level = deeper
     return None
 
@@ -681,80 +678,66 @@ def archive_problem(path):
     return None
 
 
-def _sample_paths(stage, limit=5):
-    """The first few file paths in the stage folder, for messages that show what a mod holds."""
-    found = []
-    for root, dirs, files in os.walk(stage):
-        dirs.sort()
-        for name in sorted(files):
-            if name != META:
-                found.append(os.path.relpath(os.path.join(root, name), stage).replace("\\", "/"))
-                if len(found) == limit:
-                    return found
-    return found
-
-
-def _check_archive(full, rules, unreadable):
-    """Looks inside one game file. Returns 1 when it can be kept, else notes why it can't."""
-    problem = archive_problem(full)
-    if problem is None:
-        return 1
-    if problem.startswith("can't read"):
-        unreadable.append(problem[len("can't read "):])
-    else:
-        rules.append(problem)
-    return 0
-
-
 def enforce_policy(stage, layout):
-    """Keeps only looks-only game files. Refuses the whole mod when it touches tracks, game
-    rules or code, or when the launcher can't tell what its files are. Plain game files
-    (no folders) are kept as they are: in My Stuff they replace the game's file of that name.
-    Returns (files, bytes)."""
-    if layout not in ("game", "loose"):
-        seen = ", ".join(_sample_paths(stage)) or "nothing"
-        raise PatchError("The files in this mod aren't inside the game's folders (like Driver or Scene), "
-                         "so the launcher can't tell where they belong (it contains: %s). "
-                         "Open it on GameBanana instead." % seen)
-    rules, unreadable, keep = [], [], 0
+    """Keeps only looks-only game files and quietly drops the rest: files that change tracks,
+    game rules or code, files the launcher can't open to check, and anything that isn't a game
+    file (readmes, pictures, programs). The mod is only refused when nothing at all is left.
+    Returns (files kept, bytes kept, files skipped)."""
+    keep = skipped = 0
     for root, _dirs, files in os.walk(stage):
         for name in files:
             full = os.path.join(root, name)
             rel = os.path.relpath(full, stage).replace("\\", "/")
             top = rel.split("/")[0].lower()
             ext = os.path.splitext(name)[1].lower()
-            if top.startswith("."):
-                os.remove(full)            # hidden files are never copied
-            elif "/" not in rel:
-                if ext in CODE_EXT:
-                    rules.append(rel)
-                elif ext in LOOSE_EXT:
-                    keep += _check_archive(full, rules, unreadable)
-                else:
-                    os.remove(full)        # readmes and pictures next to the files stay out
-            elif top == "race" and rel.count("/") == 1 and ext in ARCHIVE_TYPES:
-                keep += _check_archive(full, rules, unreadable)    # race files are fine unless they hold tracks or rules
-            elif top in FORBIDDEN_DIRS or ext in CODE_EXT:
-                rules.append(rel)
-            elif top not in ALLOWED_DIRS:
-                os.remove(full)            # pictures, texts and spare copies outside the game's folders are left out
-            elif ext in ASSET_EXT:
+            if top.startswith(".") or name.startswith("."):
+                ok = False                                 # hidden files
+            elif ext in CODE_EXT or ext in BLOCKED_EXT:
+                ok = False                                 # code, rules, programs
+            elif "/" not in rel or (top == "race" and rel.count("/") == 1 and ext in ARCHIVE_TYPES):
+                ok = ext in LOOSE_EXT and archive_problem(full) is None
+            elif top in FORBIDDEN_DIRS or top not in ALLOWED_DIRS:
+                ok = False                                 # tracks, rules, or folders the game doesn't know
+            else:
+                ok = ext in ASSET_EXT                      # models, textures, music in the game's folders
+            if ok:
                 keep += 1
             else:
-                os.remove(full)            # readmes and other non-game files stay out
-    if rules:
-        raise PatchError("Not installed: this mod changes tracks, game rules or code (%s). Patches are for looks only." % ", ".join(rules[:2]))
-    if unreadable:
-        raise PatchError("Not installed: the launcher can't open %s to check it." % ", ".join(unreadable[:2]))
+                os.remove(full)
+                if not name.startswith(".") and ext not in DOC_EXT:
+                    skipped += 1                           # readmes and previews don't count as skipped
     if keep == 0:
-        raise PatchError("There was nothing the launcher can install in this mod.")
+        raise PatchError("Nothing in this mod can be installed. Patches are for looks only "
+                         "(no tracks, game rules or code).")
     total = 0
-    for root, dirs, files in os.walk(stage, topdown=False):
+    for root, _dirs, files in os.walk(stage, topdown=False):
         for name in files:
             total += os.path.getsize(os.path.join(root, name))
-        if not os.listdir(root) and root != stage:
-            os.rmdir(root)                 # folders that only held left-out files
-    return keep, total
+        if root != stage and not os.listdir(root):
+            os.rmdir(root)
+    return keep, total, skipped
+
+
+def _flatten_all(root):
+    """My Stuff only takes plain files, so every kept file moves up to the top level, whatever
+    folder it sat in. When two files share a name, the one closest to the top wins."""
+    found = []
+    for folder, _dirs, names in os.walk(root):
+        for name in names:
+            if folder == root and name == META:
+                continue
+            found.append(os.path.join(folder, name))
+    hold = tempfile.mkdtemp(prefix="hold_", dir=os.path.dirname(root))
+    for path in _one_per_name(root, found):
+        shutil.move(path, os.path.join(hold, os.path.basename(path)))
+    for entry in os.listdir(root):
+        full = os.path.join(root, entry)
+        if entry == META:
+            continue
+        shutil.rmtree(full) if os.path.isdir(full) else os.remove(full)
+    for entry in os.listdir(hold):
+        shutil.move(os.path.join(hold, entry), os.path.join(root, entry))
+    os.rmdir(hold)
 
 
 def download(url, dest, progress=None):
@@ -817,11 +800,12 @@ def install(patches_dir, mod, file_info, progress=None):
         if count == 0:
             raise PatchError("There was nothing to install in this download.")
         layout = _strip_wrappers(stage)
-        count, size = enforce_policy(stage, layout)
+        count, size, dropped = enforce_policy(stage, layout)
+        _flatten_all(stage)                # no folders in My Stuff, only files
         record = {
             "mod_id": mod.get("mod_id"), "file_id": file_info.get("file_id"), "name": mod.get("name"),
             "author": mod.get("author"), "thumb": mod.get("thumb"), "url": mod.get("url"),
-            "file": name, "files": count, "size": size, "layout": layout, "skipped_programs": skipped,
+            "file": name, "files": count, "size": size, "layout": layout, "skipped_programs": skipped, "skipped_files": dropped,
             "enabled": True, "installed_at": int(time.time()),
         }
         # replace an older install of the same mod, keeping its on/off choice
@@ -898,7 +882,7 @@ def merge_enabled(patches_dir, dst):
         src = os.path.join(patches_dir, rec["folder"])
         for root, _dirs, files in os.walk(src):
             rel = os.path.relpath(root, src)
-            out_dir = dst if rel == "." else os.path.join(dst, rel)
+            out_dir = dst        # plain files only, even for patches installed with folders earlier
             for name in files:
                 if rel == "." and name == META:
                     continue

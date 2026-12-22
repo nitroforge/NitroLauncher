@@ -164,7 +164,7 @@ class T(unittest.TestCase):
             self.assertEqual(rec["layout"], "game")
             self.assertEqual(rec["skipped_programs"], 1)
             folder = os.path.join(d, rec["folder"])
-            self.assertTrue(os.path.isfile(os.path.join(folder, "Scene", "UI", "a.szs")))
+            self.assertTrue(os.path.isfile(os.path.join(folder, "a.szs")))
             self.assertFalse(os.path.exists(os.path.join(folder, "readme.txt")))
             self.assertFalse(os.path.exists(os.path.join(folder, "evil.exe")))
             self.assertEqual(len(patches.list_installed(d)), 1)
@@ -196,12 +196,17 @@ class T(unittest.TestCase):
 
     def test_policy(self):
         with tempfile.TemporaryDirectory() as d:
-            for mid, url in ((2, "2"), (3, "3"), (4, "4"), (5, "5")):   # loose, slip, track, code
+            for mid, url in ((2, "2"), (3, "3")):   # nothing usable left: refused
                 with self.assertRaises(patches.PatchError):
                     patches.install(d, {"mod_id": mid, "name": "Bad%d" % mid}, {"name": "x.zip", "url": "https://gamebanana.com/dl/" + url})
             self.assertEqual(patches.list_installed(d), [])
             self.assertEqual([e for e in os.listdir(d)], [])
             self.assertFalse(os.path.exists(os.path.join(os.path.dirname(d), "outside.txt")))
+            for mid, url, bad in ((4, "4", "rBC1.szs"), (5, "5", "codes.ini")):   # track or code: only that file is left out
+                rec = patches.install(d, {"mod_id": mid, "name": "Mixed%d" % mid}, {"name": "x.zip", "url": "https://gamebanana.com/dl/" + url})
+                self.assertEqual(rec["files"], 1)
+                self.assertEqual(rec["skipped_files"], 1)
+                self.assertEqual(sorted(os.listdir(os.path.join(d, rec["folder"]))), ["patch.json", "x.szs"])
             rec = patches.install(d, {"mod_id": 6, "name": "Good"}, {"name": "g.zip", "url": "https://gamebanana.com/dl/6"})
             self.assertEqual(rec["files"], 3)
             self.assertFalse(os.path.exists(os.path.join(d, rec["folder"], "notes.txt")))
@@ -221,28 +226,27 @@ class T(unittest.TestCase):
             rec = self._install(d, 30, 10)
             folder = os.path.join(d, rec["folder"])
             self.assertEqual(rec["files"], 1)
-            self.assertTrue(os.path.isfile(os.path.join(folder, "Driver", "Daisy.szs")))
+            self.assertTrue(os.path.isfile(os.path.join(folder, "Daisy.szs")))
             self.assertFalse(os.path.exists(os.path.join(folder, "Icons")))
 
-    def test_unknown_folder_with_game_files_is_refused(self):
+    def test_unreadable_file_in_an_unknown_folder_is_left_out(self):
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(patches.PatchError) as ctx:
-                self._install(d, 31, 11)
-            self.assertIn("helper.szs", str(ctx.exception))
-            self.assertEqual(os.listdir(d), [])
+            rec = self._install(d, 31, 11)
+            self.assertEqual(sorted(os.listdir(os.path.join(d, rec["folder"]))), ["Daisy.szs", "patch.json"])
 
     def test_deep_wrapper_and_junk_folders(self):
         with tempfile.TemporaryDirectory() as d:
             rec = self._install(d, 32, 12)
             folder = os.path.join(d, rec["folder"])
             self.assertEqual(rec["files"], 2)
-            self.assertTrue(os.path.isfile(os.path.join(folder, "Scene", "UI", "b.szs")))
+            self.assertTrue(os.path.isfile(os.path.join(folder, "b.szs")))
             self.assertFalse(os.path.exists(os.path.join(folder, "Mod v2")))
 
-    def test_side_by_side_versions_are_refused(self):
+    def test_side_by_side_versions_take_the_first(self):
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(patches.PatchError):
-                self._install(d, 33, 13)
+            rec = self._install(d, 33, 13)
+            with open(os.path.join(d, rec["folder"], "a.szs"), "rb") as f:
+                self.assertEqual(f.read(), b"a")     # from "Version A"
 
     def test_plain_files_install_as_they_are(self):
         with tempfile.TemporaryDirectory() as d:
@@ -277,17 +281,17 @@ class T(unittest.TestCase):
             with self.assertRaises(patches.PatchError):
                 self._install(d, 47, 26)
 
-    def test_unknown_layout_message_shows_real_paths(self):
+    def test_mod_with_nothing_usable_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(patches.PatchError) as ctx:
                 self._install(d, 50, 28)
-            self.assertIn("Misc/notes.xyz", str(ctx.exception))
+            self.assertIn("Nothing in this mod can be installed", str(ctx.exception))
+            self.assertEqual(os.listdir(d), [])
 
-    def test_unreadable_archive_is_refused(self):
+    def test_only_an_unreadable_archive_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(patches.PatchError) as ctx:
+            with self.assertRaises(patches.PatchError):
                 self._install(d, 48, 15)
-            self.assertIn("can't open Mario-m.szs", str(ctx.exception))
 
     def test_plain_file_next_to_game_folders_is_kept(self):
         with tempfile.TemporaryDirectory() as d:
@@ -300,8 +304,8 @@ class T(unittest.TestCase):
             rec = self._install(d, 40, 16)
             folder = os.path.join(d, rec["folder"])
             self.assertEqual(rec["files"], 2)
-            self.assertTrue(os.path.isfile(os.path.join(folder, "Driver", "Mario.szs")))
-            self.assertTrue(os.path.isfile(os.path.join(folder, "Scene", "UI", "a.szs")))
+            self.assertTrue(os.path.isfile(os.path.join(folder, "Mario.szs")))
+            self.assertTrue(os.path.isfile(os.path.join(folder, "a.szs")))
 
     def test_files_sorted_into_author_folders_become_plain_files(self):
         with tempfile.TemporaryDirectory() as d:
@@ -320,7 +324,7 @@ class T(unittest.TestCase):
             folder = os.path.join(d, rec["folder"])
             self.assertEqual(rec["files"], 3)
             self.assertEqual(rec["layout"], "game")
-            self.assertTrue(os.path.isfile(os.path.join(folder, "Driver", "Kinopio.szs")))
+            self.assertTrue(os.path.isfile(os.path.join(folder, "Kinopio.szs")))
             for name in ("st_kinopio_32\u00d732.tpl", "tt_kinopio_64\u00d764.tpl"):
                 self.assertTrue(os.path.isfile(os.path.join(folder, name)), name)
             self.assertFalse(os.path.exists(os.path.join(folder, "Icon")))
@@ -338,18 +342,17 @@ class T(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rec = self._install(d, 50, 34)
             self.assertEqual(rec["files"], 2)
-            self.assertTrue(os.path.isfile(os.path.join(d, rec["folder"], "Race", "Race.szs")))
+            self.assertTrue(os.path.isfile(os.path.join(d, rec["folder"], "Race.szs")))
 
-    def test_race_file_with_game_rules_inside_is_refused(self):
+    def test_race_file_with_game_rules_inside_is_left_out(self):
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(patches.PatchError) as ctx:
-                self._install(d, 51, 35)
-            self.assertIn("tracks, game rules or code", str(ctx.exception))
+            rec = self._install(d, 51, 35)
+            self.assertEqual(sorted(os.listdir(os.path.join(d, rec["folder"]))), ["a.szs", "patch.json"])
 
-    def test_tracks_in_the_race_folder_are_refused(self):
+    def test_tracks_in_the_race_folder_are_left_out(self):
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(patches.PatchError):
-                self._install(d, 52, 36)
+            rec = self._install(d, 52, 36)
+            self.assertEqual(sorted(os.listdir(os.path.join(d, rec["folder"]))), ["a.szs", "patch.json"])
 
     def test_same_file_name_in_two_folders_installs_one_copy(self):
         with tempfile.TemporaryDirectory() as d:
@@ -358,11 +361,10 @@ class T(unittest.TestCase):
             self.assertEqual(rec["files"], 1)
             self.assertEqual([n for n in os.listdir(folder) if n.endswith(".szs")], ["Mario.szs"])
 
-    def test_track_file_in_an_author_folder_is_still_refused(self):
+    def test_track_file_in_an_author_folder_is_left_out(self):
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(patches.PatchError) as ctx:
-                self._install(d, 47, 31)
-            self.assertIn("tracks, game rules or code", str(ctx.exception))
+            rec = self._install(d, 47, 31)
+            self.assertEqual(sorted(os.listdir(os.path.join(d, rec["folder"]))), ["ok.szs", "patch.json"])
 
     def test_hidden_files_are_left_out(self):
         with tempfile.TemporaryDirectory() as d:
@@ -370,12 +372,6 @@ class T(unittest.TestCase):
             folder = os.path.join(d, rec["folder"])
             self.assertEqual(rec["files"], 1)
             self.assertFalse(os.path.exists(os.path.join(folder, ".git")))
-
-    def test_side_by_side_message(self):
-        with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(patches.PatchError) as ctx:
-                self._install(d, 42, 13)
-            self.assertIn("several versions", str(ctx.exception))
 
     def test_unsafe_names(self):
         for bad in ("../x.szs", "/abs.szs", "C:/x.szs", "a/../../b.szs", "Driver/.."):
@@ -393,7 +389,7 @@ class T(unittest.TestCase):
             folder = os.path.join(d, rec["folder"])
             self.assertEqual(rec["files"], 2)
             self.assertEqual(rec["skipped_programs"], 1)
-            self.assertTrue(os.path.isfile(os.path.join(folder, "Driver", "a.szs")))
+            self.assertTrue(os.path.isfile(os.path.join(folder, "a.szs")))
             self.assertFalse(os.path.exists(os.path.join(folder, "Icons")))
             with self.assertRaises(patches.PatchError):
                 self._install(d, 36, 21, "mod.7z")          # holds a track

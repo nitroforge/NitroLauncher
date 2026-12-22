@@ -25,6 +25,8 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed --noupx ^
   --exclude-module tkinter --exclude-module numpy ^
   --add-data "index.html;." ^
   --add-data "logo.png;." ^
+  --add-data "nitro_logo.png;." ^
+  --add-data "xmb_wave.jpg;." ^
   --add-data "banner.png;." ^
   --add-data "mii_renderer;mii_renderer" ^
   --add-data "fonts;fonts" ^
